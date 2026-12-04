@@ -11,7 +11,7 @@ class PopProcessor final : public juce::AudioProcessor
 public:
     PopProcessor();
 
-    void prepareToPlay (double, int) override {}
+    void prepareToPlay (double sampleRate, int blockSize) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -37,6 +37,22 @@ public:
     std::atomic<double> hostBpm { 0.0 };
     std::atomic<bool> hostPlaying { false };
 
+    // Game audio streamed from the web view (16-bit stereo, base64). Called on the message thread.
+    void pushGameAudio (const juce::String& base64Pcm);
+    std::atomic<double> gameRate { 48000.0 };   // sample rate of the web view's audio
+    std::atomic<float> gameBufferMs { 0.0f };   // how much game audio is waiting, for the page's sync
+
 private:
+    void mixGameAudio (juce::AudioBuffer<float>&);
+
+    static constexpr int ringSize = 1 << 18;    // ~5 s at 48 kHz
+    juce::AbstractFifo fifo { ringSize };
+    juce::AudioBuffer<float> ring { 2, ringSize };
+    juce::AudioBuffer<float> peek { 2, 1 << 15 };
+    juce::AudioBuffer<float> mix { 2, 1 << 14 };
+    juce::LagrangeInterpolator interp[2];
+    double hostRate = 48000.0;
+    bool primed = false;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PopProcessor)
 };

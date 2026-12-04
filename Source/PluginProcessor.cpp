@@ -8,6 +8,107 @@ PopProcessor::PopProcessor()
 {
 }
 
+void PopProcessor::prepareToPlay (double sampleRate, int)
+{
+    hostRate = sampleRate > 0 ? sampleRate : 48000.0;
+    primed = false;
+    for (auto& i : interp)
+        i.reset();
+}
+
+void PopProcessor::pushGameAudio (const juce::String& base64Pcm)
+{
+    juce::MemoryOutputStream bytes;
+
+    if (! juce::Base64::convertFromBase64 (bytes, base64Pcm))
+        return;
+
+    const auto frames = (int) (bytes.getDataSize() / 4);
+    const auto* pcm = static_cast<const juce::int16*> (bytes.getData());
+
+    int s1, n1, s2, n2;
+    fifo.prepareToWrite (frames, s1, n1, s2, n2);
+
+    auto write = [&] (int start, int count, int offset)
+    {
+        auto* l = ring.getWritePointer (0, start);
+        auto* r = ring.getWritePointer (1, start);
+
+        for (int i = 0; i < count; ++i)
+        {
+            l[i] = (float) pcm[(offset + i) * 2]     * (1.0f / 32768.0f);
+            r[i] = (float) pcm[(offset + i) * 2 + 1] * (1.0f / 32768.0f);
+        }
+    };
+
+    write (s1, n1, 0);
+    write (s2, n2, n1);
+    fifo.finishedWrite (n1 + n2);
+}
+
+void PopProcessor::mixGameAudio (juce::AudioBuffer<float>& buffer)
+{
+    const auto numOut = buffer.getNumSamples();
+    const auto ready  = fifo.getNumReady();
+    const auto rate   = gameRate.load();
+    const auto target = rate * 0.04;               // keep ~40 ms queued: enough to ride over UI hiccups
+
+    gameBufferMs.store ((float) (ready / rate * 1000.0));
+
+    if (! primed)
+    {
+        if (ready < target)
+            return;
+
+        primed = true;
+        for (auto& i : interp)
+            i.reset();
+    }
+
+    // Follow the web view's clock: speed up or slow down by up to 1 % to hold the queue near the target.
+    auto ratio = rate / hostRate;
+    ratio *= 1.0 + juce::jlimit (-0.01, 0.01, (ready - target) / target * 0.01);
+
+    const auto needed = (int) std::ceil (numOut * ratio) + 8;
+
+    if (numOut > mix.getNumSamples() || needed > peek.getNumSamples())
+        return;
+
+    if (ready < needed)
+    {
+        primed = false;   // ran dry: wait for the queue to refill instead of crackling
+        return;
+    }
+
+    int s1, n1, s2, n2;
+    fifo.prepareToRead (needed, s1, n1, s2, n2);
+
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        peek.copyFrom (ch, 0, ring, ch, s1, n1);
+        if (n2 > 0)
+            peek.copyFrom (ch, n1, ring, ch, s2, n2);
+    }
+
+    int used = 0;
+    for (int ch = 0; ch < 2; ++ch)
+        used = interp[ch].process (ratio, peek.getReadPointer (ch), mix.getWritePointer (ch), numOut);
+
+    fifo.finishedRead (juce::jmin (used, n1 + n2));
+
+    const auto outs = buffer.getNumChannels();
+    if (outs >= 2)
+    {
+        buffer.addFrom (0, 0, mix, 0, 0, numOut);
+        buffer.addFrom (1, 0, mix, 1, 0, numOut);
+    }
+    else if (outs == 1)
+    {
+        buffer.addFrom (0, 0, mix, 0, 0, numOut, 0.5f);
+        buffer.addFrom (0, 0, mix, 1, 0, numOut, 0.5f);
+    }
+}
+
 bool PopProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto out = layouts.getMainOutputChannelSet();
@@ -34,6 +135,8 @@ void PopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
             hostPlaying.store (pos->getIsPlaying());
         }
     }
+
+    mixGameAudio (buffer);
 }
 
 juce::AudioProcessorEditor* PopProcessor::createEditor()

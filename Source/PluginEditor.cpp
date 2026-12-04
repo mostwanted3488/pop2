@@ -17,7 +17,7 @@ namespace
     }
 }
 
-juce::WebBrowserComponent::Options PopEditor::makeOptions()
+juce::WebBrowserComponent::Options PopEditor::makeOptions (PopProcessor& proc)
 {
     using Options = juce::WebBrowserComponent::Options;
 
@@ -28,6 +28,13 @@ juce::WebBrowserComponent::Options PopEditor::makeOptions()
                                      .withStatusBarDisabled())
         .withNativeIntegrationEnabled()
         .withKeepPageLoadedWhenBrowserIsHidden()
+        .withEventListener ("pcm", [&proc] (const juce::var& payload) { proc.pushGameAudio (payload.toString()); })
+        .withEventListener ("audiocfg", [&proc] (const juce::var& payload)
+        {
+            const double sr = payload.getProperty ("sr", 0.0);
+            if (sr > 8000.0)
+                proc.gameRate.store (sr);
+        })
         .withResourceProvider ([] (const juce::String& url) { return provide (url); });
 }
 
@@ -50,7 +57,7 @@ std::optional<juce::WebBrowserComponent::Resource> PopEditor::provide (const juc
 PopEditor::PopEditor (PopProcessor& p)
     : AudioProcessorEditor (p),
       processor (p),
-      web (makeOptions())
+      web (makeOptions (p))
 {
     addAndMakeVisible (web);
     web.goToURL (juce::WebBrowserComponent::getResourceProviderRoot());
@@ -59,7 +66,7 @@ PopEditor::PopEditor (PopProcessor& p)
     setResizeLimits (820, 560, 2560, 1600);
     setSize (1180, 800);
 
-    startTimerHz (4);
+    startTimerHz (10);
 }
 
 PopEditor::~PopEditor()
@@ -79,13 +86,9 @@ void PopEditor::resized()
 
 void PopEditor::timerCallback()
 {
-    const auto bpm = processor.hostBpm.load();
-
-    if (bpm <= 0.0)
-        return;
-
     auto* obj = new juce::DynamicObject();
-    obj->setProperty ("bpm", bpm);
+    obj->setProperty ("bpm", processor.hostBpm.load());
+    obj->setProperty ("fifo", processor.gameBufferMs.load());
     obj->setProperty ("playing", processor.hostPlaying.load());
     web.emitEventIfBrowserIsVisible ("host", juce::var (obj));
 }

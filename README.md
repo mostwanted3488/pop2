@@ -36,7 +36,7 @@ Get the zips from the **[latest release](../../releases/tag/latest)** (rebuilt o
 ## Notes on this first build
 
 - The game page (`Web/index.html`) is compiled into the plug-in and shown in the system web view (WebView2 on Windows, WKWebView on macOS).
-- The game's own sound (imported song, hitsounds) plays through the system audio output, not through the DAW mixer. Routing it through the plug-in output is the next step.
+- The game's sound (imported song, hitsounds, built-in song) is streamed from the web view to the plug-in and played on the track POP² sits on, so it goes through your DAW and audio interface. It adds about 50 ms of delay; the circles are shifted to match, and *SET → Latency offset* fine-tunes it.
 
 ## Build from source
 

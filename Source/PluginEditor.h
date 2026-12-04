@@ -18,7 +18,7 @@ public:
 private:
     void timerCallback() override;
 
-    static juce::WebBrowserComponent::Options makeOptions();
+    static juce::WebBrowserComponent::Options makeOptions (PopProcessor&);
     static std::optional<juce::WebBrowserComponent::Resource> provide (const juce::String& url);
 
     PopProcessor& processor;
