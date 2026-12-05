@@ -94,7 +94,7 @@ html.plug,html.plug body{height:100%;overflow:hidden;background:#000}
           <label class="tg">Show PERFECT! popups<input type="checkbox" id="p300"></label>
           <label class="tg">AUTO mode (the game plays itself: check the hitsounds land on your music)<input type="checkbox" id="auto"></label>
           <label class="tg">NO FAIL (an empty HP bar won’t end the run)<input type="checkbox" id="nofail"></label>
-          <p class="note">Positive offset: objects arrive later. Settings are saved in this browser.</p>
+          <p class="note" id="linkInfo"></p><p class="note">Positive offset: objects arrive later. Settings are saved in this browser.</p>
         </aside>
       </div>
 <style>
@@ -167,15 +167,17 @@ let AC=null,NB,musG,sfxG,synC;
 /* In the plug-in the web view's own audio output is muted: the game's sound is streamed
    to the plug-in, which plays it on the DAW track it sits on. */
 const PLUG=document.documentElement.classList.contains('plug')&&!!(window.__JUCE__&&window.__JUCE__.backend);
-const TAP={lat:.06,B:512,n:0,buf:null};
-function tapSend(){const b=TAP.buf.subarray(0,TAP.n*2),u=new Uint8Array(b.buffer,b.byteOffset,b.byteLength);let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));TAP.n=0;try{window.__JUCE__.backend.emitEvent('pcm',btoa(s))}catch(e){}}
-function tapPush(L,R){const B=TAP.buf;for(let i=0;i<L.length;i++){const j=TAP.n*2,l=L[i],r=R[i];B[j]=(l>1?1:l<-1?-1:l)*32767;B[j+1]=(r>1?1:r<-1?-1:r)*32767;if(++TAP.n>=TAP.B)tapSend()}}
+const TAP={lat:.06,B:512,n:0,buf:null,f0:null,ck:null,ckAt:0,info:null};
+/* The game clock follows what the plug-in has actually played: position = first frame of the stream + frames played. */
+function audible(){const t=AC.currentTime;if(TAP.ck==null)return t-TAP.lat;const run=AC.state==='running'?(performance.now()-TAP.ckAt)/1000:0;return Math.min(t,TAP.ck+run)}
+function tapSend(){const b=TAP.buf.subarray(0,TAP.n*2),u=new Uint8Array(b.buffer,b.byteOffset,b.byteLength);let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));TAP.n=0;try{window.__JUCE__.backend.emitEvent('pcm',AC.sampleRate+','+btoa(s))}catch(e){}}
+function tapPush(L,R,f){if(TAP.f0==null)TAP.f0=f;const B=TAP.buf;for(let i=0;i<L.length;i++){const j=TAP.n*2,l=L[i],r=R[i];B[j]=(l>1?1:l<-1?-1:l)*32767;B[j+1]=(r>1?1:r<-1?-1:r)*32767;if(++TAP.n>=TAP.B)tapSend()}}
 async function tapInit(node){TAP.buf=new Int16Array(TAP.B*2);try{window.__JUCE__.backend.emitEvent('audiocfg',{sr:AC.sampleRate})}catch(e){}
- try{if(AC.audioWorklet&&window.isSecureContext){const code="class T extends AudioWorkletProcessor{process(i){const x=i[0];if(x&&x.length)this.port.postMessage([x[0].slice(),(x[1]||x[0]).slice()]);return true}}registerProcessor('pop2tap',T)";
+ try{if(AC.audioWorklet&&window.isSecureContext){const code="class T extends AudioWorkletProcessor{process(i){const x=i[0];if(x&&x.length)this.port.postMessage([x[0].slice(),(x[1]||x[0]).slice(),currentFrame]);return true}}registerProcessor('pop2tap',T)";
   await AC.audioWorklet.addModule(URL.createObjectURL(new Blob([code],{type:'application/javascript'})));
-  const w=new AudioWorkletNode(AC,'pop2tap',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit'});w.port.onmessage=e=>tapPush(e.data[0],e.data[1]);
+  const w=new AudioWorkletNode(AC,'pop2tap',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit'});w.port.onmessage=e=>tapPush(e.data[0],e.data[1],e.data[2]);
   node.connect(w);const z=AC.createGain();z.gain.value=0;w.connect(z);z.connect(AC.destination);return}}catch(e){}
- const sp=AC.createScriptProcessor(1024,2,2);sp.onaudioprocess=e=>{tapPush(e.inputBuffer.getChannelData(0),e.inputBuffer.getChannelData(1));e.outputBuffer.getChannelData(0).fill(0);e.outputBuffer.getChannelData(1).fill(0)};node.connect(sp);sp.connect(AC.destination)}
+ const sp=AC.createScriptProcessor(1024,2,2);sp.onaudioprocess=e=>{tapPush(e.inputBuffer.getChannelData(0),e.inputBuffer.getChannelData(1),Math.round(e.playbackTime*AC.sampleRate));e.outputBuffer.getChannelData(0).fill(0);e.outputBuffer.getChannelData(1).fill(0)};node.connect(sp);sp.connect(AC.destination)}
 function audioInit(){if(AC)return;AC=new(window.AudioContext||window.webkitAudioContext)();const m=AC.createGain();m.gain.value=.9;if(PLUG)tapInit(m);else m.connect(AC.destination);musG=AC.createGain();musG.connect(m);const sc=AC.createDynamicsCompressor();sc.threshold.value=-10;sc.connect(m);sfxG=AC.createGain();sfxG.connect(sc);synC=AC.createDynamicsCompressor();synC.connect(musG);vols();NB=AC.createBuffer(1,AC.sampleRate,AC.sampleRate);const d=NB.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
 function vols(){if(AC){musG.gain.value=S.mus;sfxG.gain.value=S.sfx}}
 const mtof=m=>440*2**((m-69)/12);
@@ -288,7 +290,7 @@ const A=F.stem||F;
 const sKey=()=>G.song==='file'&&FILE?FILE.name+(FILE.stem?' ['+FILE.stem.name+']':''):'AQUA ORBIT';
 const mapFor=di=>G.song==='file'&&FILE?fileMap(FILE,di):genMap(curBpm(),di);
 let E=null;
-const songMs=()=>AC&&M.start?(AC.currentTime-(PLUG?TAP.lat:(AC.outputLatency||0))-M.start)*1000-S.off:0;
+const songMs=()=>AC&&M.start?((PLUG?audible():AC.currentTime-(AC.outputLatency||0))-M.start)*1000-S.off:0;
 function newGame(){const bpm=curBpm(),objs=mapFor(S.diff);E={key:sKey(),song:G.song==='file'&&FILE?FILE.name:'AQUA ORBIT',D:DIFFS[S.diff],bpm,beat:60000/bpm,objs,score:0,disp:0,combo:0,maxc:0,n:[0,0,0,0],hp:1,failed:false,ct:-9999,lastT:0,fx:[],pops:[],endAt:Math.max(...objs.map(o=>o.t+(o.d||0)))+700,hitT:-9999,errs:[],kc:{z:0,x:0,m1:0,m2:0}};
  const first=objs[0].t,dr=Math.max(1,(E.endAt-700-first)/1000),D=E.D;E.dm=Math.round((D.hp+D.cs+D.od+clamp(objs.length/dr*8,0,16))/38*5)}
 function judge(k,x,y,o={}){const now=performance.now(),D=E.D;E.n[k]++;
@@ -612,7 +614,10 @@ function useImg(src,keep){const im=new Image();im.onload=()=>{BGI=im;syncUI();if
 function loadBg(f){if(!/^image\//.test(f.type))return toast('Pick a PNG, JPG or WebP');const url=URL.createObjectURL(f);
  useImg(url,im=>{toast('BACKGROUND IMAGE LOADED');try{const k=Math.min(1,1920/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);let d=c.toDataURL('image/webp',.85);if(d.length>3.5e6)d=c.toDataURL('image/jpeg',.8);localStorage.setItem('rhythmexe2_bg',d)}catch(e){toast('Image loaded (too large to keep after reloading)')}})}
 try{const d=localStorage.getItem('rhythmexe2_bg');if(d)useImg(d)}catch(e){}
-try{const J=window.__JUCE__;if(J&&J.backend)J.backend.addEventListener('host',e=>{if(e&&e.fifo!=null&&AC)TAP.lat=lerp(TAP.lat,e.fifo/1000+TAP.B/AC.sampleRate/2+.005,.3);const b=e&&+e.bpm;if(!b||!S.sync||G.mode==='play'||G.mode==='pause'||Math.abs(b-S.bpm)<.01)return;S.bpm=clamp(b,60,240);save();syncUI();if(G.mode==='menu'&&G.song!=='file')menuMusic()})}catch(e){}
+try{const J=window.__JUCE__;if(J&&J.backend)J.backend.addEventListener('host',e=>{if(e&&AC){if(e.fifo!=null)TAP.lat=lerp(TAP.lat,e.fifo/1000+TAP.B/AC.sampleRate/2+.005,.3);
+ if(e.played!=null&&e.played>0&&TAP.f0!=null){const tgt=(TAP.f0+e.played)/AC.sampleRate,now=performance.now();
+  if(TAP.ck==null){TAP.ck=tgt;TAP.ckAt=now}else{const est=audible(),d=tgt-est;TAP.ck=Math.abs(d)>.25?tgt:est+d*.2;TAP.ckAt=now}}
+ TAP.info=e;const el=$('#linkInfo');if(el&&setEl.classList.contains('on'))el.textContent='Audio link: '+Math.round(AC.sampleRate)+' Hz → '+Math.round(e.hostRate||0)+' Hz · queue '+Math.round(e.fifo||0)+' ms · dropouts '+(e.under||0)}const b=e&&+e.bpm;if(!b||!S.sync||G.mode==='play'||G.mode==='pause'||Math.abs(b-S.bpm)<.01)return;S.bpm=clamp(b,60,240);save();syncUI();if(G.mode==='menu'&&G.song!=='file')menuMusic()})}catch(e){}
 syncUI();
 }
 </script>

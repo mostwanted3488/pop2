@@ -18,9 +18,18 @@ void PopProcessor::prepareToPlay (double sampleRate, int)
 
 void PopProcessor::pushGameAudio (const juce::String& base64Pcm)
 {
+    // Payload: "<sampleRate>,<base64 of interleaved 16-bit stereo>"
+    const auto comma = base64Pcm.indexOfChar (',');
+    if (comma > 0)
+    {
+        const auto sr = base64Pcm.substring (0, comma).getDoubleValue();
+        if (sr > 8000.0)
+            gameRate.store (sr);
+    }
+
     juce::MemoryOutputStream bytes;
 
-    if (! juce::Base64::convertFromBase64 (bytes, base64Pcm))
+    if (! juce::Base64::convertFromBase64 (bytes, base64Pcm.substring (comma + 1)))
         return;
 
     const auto frames = (int) (bytes.getDataSize() / 4);
@@ -44,6 +53,7 @@ void PopProcessor::pushGameAudio (const juce::String& base64Pcm)
     write (s1, n1, 0);
     write (s2, n2, n1);
     fifo.finishedWrite (n1 + n2);
+    framesWritten.fetch_add (n1 + n2);
 }
 
 void PopProcessor::mixGameAudio (juce::AudioBuffer<float>& buffer)
@@ -51,7 +61,7 @@ void PopProcessor::mixGameAudio (juce::AudioBuffer<float>& buffer)
     const auto numOut = buffer.getNumSamples();
     const auto ready  = fifo.getNumReady();
     const auto rate   = gameRate.load();
-    const auto target = rate * 0.04;               // keep ~40 ms queued: enough to ride over UI hiccups
+    const auto target = rate * 0.06;               // keep ~60 ms queued: enough to ride over UI hiccups
 
     gameBufferMs.store ((float) (ready / rate * 1000.0));
 
@@ -77,6 +87,7 @@ void PopProcessor::mixGameAudio (juce::AudioBuffer<float>& buffer)
     if (ready < needed)
     {
         primed = false;   // ran dry: wait for the queue to refill instead of crackling
+        dropouts.fetch_add (1);
         return;
     }
 
@@ -94,7 +105,9 @@ void PopProcessor::mixGameAudio (juce::AudioBuffer<float>& buffer)
     for (int ch = 0; ch < 2; ++ch)
         used = interp[ch].process (ratio, peek.getReadPointer (ch), mix.getWritePointer (ch), numOut);
 
-    fifo.finishedRead (juce::jmin (used, n1 + n2));
+    const auto consumed = juce::jmin (used, n1 + n2);
+    fifo.finishedRead (consumed);
+    framesRead.fetch_add (consumed);
 
     const auto outs = buffer.getNumChannels();
     if (outs >= 2)

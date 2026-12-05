@@ -41,6 +41,12 @@ public:
     void pushGameAudio (const juce::String& base64Pcm);
     std::atomic<double> gameRate { 48000.0 };   // sample rate of the web view's audio
     std::atomic<float> gameBufferMs { 0.0f };   // how much game audio is waiting, for the page's sync
+    std::atomic<int> dropouts { 0 };
+
+    // Frames of the current page's stream that have been played: the page's game clock.
+    void startNewStream() { streamBase.store (framesWritten.load()); }
+    juce::int64 framesPlayed() const { return juce::jmax ((juce::int64) 0, framesRead.load() - streamBase.load()); }
+    double getHostRate() const { return hostRate; }
 
 private:
     void mixGameAudio (juce::AudioBuffer<float>&);
@@ -53,6 +59,7 @@ private:
     juce::LagrangeInterpolator interp[2];
     double hostRate = 48000.0;
     bool primed = false;
+    std::atomic<juce::int64> framesWritten { 0 }, framesRead { 0 }, streamBase { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PopProcessor)
 };

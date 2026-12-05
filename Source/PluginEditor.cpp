@@ -34,6 +34,7 @@ juce::WebBrowserComponent::Options PopEditor::makeOptions (PopProcessor& proc)
             const double sr = payload.getProperty ("sr", 0.0);
             if (sr > 8000.0)
                 proc.gameRate.store (sr);
+            proc.startNewStream();
         })
         .withResourceProvider ([] (const juce::String& url) { return provide (url); });
 }
@@ -66,7 +67,7 @@ PopEditor::PopEditor (PopProcessor& p)
     setResizeLimits (820, 560, 2560, 1600);
     setSize (1180, 800);
 
-    startTimerHz (10);
+    startTimerHz (20);
 }
 
 PopEditor::~PopEditor()
@@ -89,6 +90,9 @@ void PopEditor::timerCallback()
     auto* obj = new juce::DynamicObject();
     obj->setProperty ("bpm", processor.hostBpm.load());
     obj->setProperty ("fifo", processor.gameBufferMs.load());
+    obj->setProperty ("played", (double) processor.framesPlayed());
+    obj->setProperty ("under", processor.dropouts.load());
+    obj->setProperty ("hostRate", processor.getHostRate());
     obj->setProperty ("playing", processor.hostPlaying.load());
     web.emitEventIfBrowserIsVisible ("host", juce::var (obj));
 }
